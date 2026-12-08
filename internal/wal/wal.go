@@ -5,7 +5,10 @@ import (
 	"sync"
 
 	"napredni_projekat/internal/config"
+	
+    "napredni_projekat/internal/blockmanager"
 )
+
 
 type WAL struct {
 	config config.WALConfig
