@@ -14,6 +14,10 @@ type BlockManager struct {
 	mu        sync.Mutex
 }
 
+func (bm *BlockManager) BlockSize() int {
+	return bm.blockSize
+}
+
 func NewBlockManager(blockSize, cacheCapacity int) (*BlockManager, error) {
 	if blockSize != 4096 && blockSize != 8192 && blockSize != 16384 {
 		return nil, fmt.Errorf("unsupported block size: %d", blockSize)
