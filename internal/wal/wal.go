@@ -23,6 +23,8 @@ type WAL struct {
 	lock   sync.Mutex //Sprečava da dvije gorutine istovremeno mijenjaju stanje WAL-a
 	bm     *blockmanager.BlockManager
 	failed bool //da li je prethodni upis ostavio WAL u potencijalno nekonzistentnom stanju.
+
+	recordCounts map[int]int //indeks segmenta -> broj zapisa započetih u segmentu
 }
 
 func NewWAL(
@@ -48,11 +50,19 @@ func NewWAL(
 		return nil, fmt.Errorf("max records per segment must be positive")
 	}
 
-	return &WAL{
-		config:    cfg,
-		blockSize: blockSize,
-		bm:        bm,
-	}, nil
+	w := &WAL{
+		config:       cfg,
+		blockSize:    blockSize,
+		bm:           bm,
+		recordCounts: make(map[int]int),
+	}
+
+	// Kreiramo prvi segment na disku.
+	if err := w.bm.CreateFile(w.segmentPath(0)); err != nil {
+		return nil, fmt.Errorf("creating initial WAL segment: %w", err)
+	}
+
+	return w, nil
 }
 
 // Funkcija za prelazak na novi blok
@@ -71,7 +81,6 @@ func (w *WAL) nextBlock() error {
 func (w *WAL) nextSegment() error {
 	nextIndex := w.currentSegmentIndex + 1
 	nextPath := w.segmentPath(nextIndex)
-	//Ako kreiranje fajla ne uspije, pozicija WAL-a ostaje nepromijenjena
 
 	if err := w.bm.CreateFile(nextPath); err != nil {
 		return fmt.Errorf("creating WAL segment: %w", err)
@@ -80,7 +89,8 @@ func (w *WAL) nextSegment() error {
 	w.currentSegmentIndex = nextIndex
 	w.currentBlockIndex = 0
 	w.currentBlockOffset = 0
-	w.currentRecordCount = 0
+
+	w.currentRecordCount = w.recordCounts[w.currentSegmentIndex]
 
 	return nil
 }
@@ -88,15 +98,15 @@ func (w *WAL) nextSegment() error {
 //Funkcija koja provjerava možemo li započeti novi zapis
 
 func (w *WAL) prepareForNewRecord() error {
-	if w.currentRecordCount < w.config.MaxRecordsPerSegment {
-		return nil
+	if w.recordCounts[w.currentSegmentIndex] >= w.config.MaxRecordsPerSegment {
+		if err := w.padCurrentBlock(); err != nil {
+			return err
+		}
+
+		return w.nextSegment()
 	}
 
-	if err := w.padCurrentBlock(); err != nil {
-		return err
-	}
-
-	return w.nextSegment()
+	return nil
 } //Ovu funkciju ćemo pozivati prije započinjanja novog logičkog zapisa, a ne prije svakog fragmenta.Zašto?Zamisli da zapis 100 počne u segmentu 0, a završi u segmentu 1.To je dozvoljeno.Ali zapis 101 ne smije započeti u segmentu 0, jer je tamo već započelo 100 zapisa.
 
 func (w *WAL) availableSpace() int {
@@ -267,9 +277,10 @@ func (w *WAL) Append(record *Record) (err error) {
 
 		// Brojimo samo prvi fragment logickog zapisa.
 		if isFirst {
-			w.currentRecordCount++
-		}
 
+			w.recordCounts[w.currentSegmentIndex]++
+			w.currentRecordCount = w.recordCounts[w.currentSegmentIndex]
+		}
 		remainingData = remainingData[consumed:]
 		isFirst = false
 	}
