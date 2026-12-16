@@ -6,6 +6,7 @@
     "sync_on_write": true
   },
   "block_manager": {
-    "block_size": 4096
+    "block_size": 4096,
+    "cache_capacity": 100
   }
 }
