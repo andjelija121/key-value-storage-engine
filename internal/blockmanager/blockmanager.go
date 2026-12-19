@@ -162,3 +162,87 @@ func (bm *BlockManager) Sync(path string) error {
 
 	return syncFile(file)
 }
+//uklanjanje nepotpunih blokova 
+func (bm *BlockManager) TruncateFile(
+    path string,
+    size int64,
+) error {
+    bm.mu.Lock()
+    defer bm.mu.Unlock()
+
+    if size < 0 {
+        return fmt.Errorf("negative truncate size")
+    }
+
+    if size%int64(bm.blockSize) != 0 {
+        return fmt.Errorf(
+            "truncate size must be block aligned",
+        )
+    }
+
+    file, err := os.OpenFile(path, os.O_RDWR, 0)
+    if err != nil {
+        return err
+    }
+    defer file.Close()
+
+    info, err := file.Stat()
+    if err != nil {
+        return err
+    }
+
+    if size > info.Size() {
+        return fmt.Errorf(
+            "truncate cannot extend the file",
+        )
+    }
+
+    if err := file.Truncate(size); err != nil {
+        return err
+    }
+
+    // Uklanjamo blokove koji su obrisani sa diska.
+    firstRemoved := int(size / int64(bm.blockSize))
+    oldBlockCount := int(
+        (info.Size() + int64(bm.blockSize) - 1) /
+            int64(bm.blockSize),
+    )
+
+    for i := firstRemoved; i < oldBlockCount; i++ {
+        bm.cache.Remove(BlockKey{
+            Path:  path,
+            Index: i,
+        })
+    }
+
+    return file.Sync()
+}
+
+func (bm *BlockManager) DeleteFile(path string) error {
+    bm.mu.Lock()
+    defer bm.mu.Unlock()
+
+    info, err := os.Stat(path)
+    if err != nil {
+        return err
+    }
+
+    if err := os.Remove(path); err != nil {
+        return err
+    }
+
+    blockCount := int(
+        (info.Size() + int64(bm.blockSize) - 1) /
+            int64(bm.blockSize),
+    )
+
+    for i := 0; i < blockCount; i++ {
+        bm.cache.Remove(BlockKey{
+            Path:  path,
+            Index: i,
+        })
+    }
+
+    return nil
+}
+

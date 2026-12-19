@@ -27,7 +27,8 @@ type WAL struct {
 	recordCounts map[int]int //indeks segmenta -> broj zapisa započetih u segmentu
 }
 
-func NewWAL(
+func NewWAL( //- Ako segmenti ne postoje, kreira novi WAL.
+			//- Ako segmenti postoje, čita ih i rekonstruiše stanje.
 	cfg config.WALConfig,
 	bm *blockmanager.BlockManager,
 ) (*WAL, error) {
@@ -36,33 +37,49 @@ func NewWAL(
 		return nil, fmt.Errorf("block manager is nil")
 	}
 
-	blockSize := bm.BlockSize()
-
-	if blockSize <= FragmentHeaderSize+CanarySize {
-		return nil, fmt.Errorf("block size is too small")
-	}
-
 	if cfg.SegmentSizeBlocks <= 0 {
-		return nil, fmt.Errorf("segment size must be positive")
+		return nil, fmt.Errorf(
+			"segment size blocks must be positive",
+		)
 	}
 
 	if cfg.MaxRecordsPerSegment <= 0 {
-		return nil, fmt.Errorf("max records per segment must be positive")
+		return nil, fmt.Errorf(
+			"max records per segment must be positive",
+		)
 	}
 
 	w := &WAL{
 		config:       cfg,
-		blockSize:    blockSize,
+		blockSize:    bm.BlockSize(),
 		bm:           bm,
 		recordCounts: make(map[int]int),
 	}
 
-	// Kreiramo prvi segment na disku.
-	if err := w.bm.CreateFile(w.segmentPath(0)); err != nil {
-		return nil, fmt.Errorf("creating initial WAL segment: %w", err)
+	segments, err := w.findSegments()
+	if err != nil {
+		return nil, err
 	}
 
-	return w, nil
+	if len(segments) == 0 {
+		// Prvo pokretanje aplikacije.
+		if err := w.bm.CreateFile(w.segmentPath(0)); err != nil {
+			return nil, fmt.Errorf(
+				"creating initial WAL segment: %w", err,
+			)
+		}
+
+		return w, nil
+	}
+
+	// Postojeci WAL zahtijeva recovery.
+	if err := w.recoverState(segments); err != nil {
+    return nil, fmt.Errorf(
+        "WAL recovery failed: %w", err,
+    )
+}
+
+return w, nil
 }
 
 // Funkcija za prelazak na novi blok
